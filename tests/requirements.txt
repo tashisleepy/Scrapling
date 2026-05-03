@@ -1,8 +1,9 @@
-pytest>=2.8.0,<9
+pytest>=8.0.0,<10
 pytest-cov
+pytest-timeout>=2.4.0
 playwright==1.58.0
-werkzeug<3.0.0
-pytest-httpbin==2.1.0
+werkzeug>=2.3,<4
+pytest-httpbin>=2.1.0
 pytest-asyncio
 httpbin~=0.10.0
 pytest-xdist

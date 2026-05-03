@@ -519,7 +519,7 @@ class Selector(SelectorsGeneration):
     def relocate(
         self,
         element: Union[Dict, HtmlElement, "Selector"],
-        percentage: int = 0,
+        percentage: int = 40,
         selector_type: bool = False,
     ) -> Union[List[HtmlElement], "Selectors"]:
         """This function will search again for the element in the page tree, used automatically on page structure change
@@ -559,6 +559,15 @@ class Selector(SelectorsGeneration):
                 if not selector_type:
                     return score_table[highest_probability]
                 return self.__elements_convertor(score_table[highest_probability])
+            else:
+                # Surface why no match was returned. Without this, callers see
+                # an empty list and cannot tell if the threshold was too high
+                # or if the element really vanished from the page.
+                log.warning(
+                    f"Adaptive relocation found no element above the {percentage}% threshold. "
+                    f"Highest match was {highest_probability}%. "
+                    f"Lower `percentage` to {max(0, highest_probability - 5)} to accept it."
+                )
         return []
 
     def css(
@@ -567,7 +576,7 @@ class Selector(SelectorsGeneration):
         identifier: str = "",
         adaptive: bool = False,
         auto_save: bool = False,
-        percentage: int = 0,
+        percentage: int = 40,
     ) -> "Selectors":
         """Search the current tree with CSS3 selectors
 
@@ -621,13 +630,66 @@ class Selector(SelectorsGeneration):
         ) as e:
             raise SelectorSyntaxError(f"Invalid CSS selector '{selector}': {str(e)}") from e
 
+    def css_all_similar(
+        self,
+        selector: str,
+        identifier: str = "",
+        adaptive: bool = True,
+        auto_save: bool = False,
+        percentage: int = 40,
+        similarity_threshold: float = 0.2,
+        ignore_attributes: List | Tuple = ("href", "src"),
+    ) -> "Selectors":
+        """Adaptive CSS that recovers all sibling elements after a class rename.
+
+        The plain `.css(adaptive=True)` returns only one element (an anchor).
+        For product lists or any sibling collection, that loses the rest.
+        This wraps `.css(adaptive=True)` and then `find_similar` so callers
+        get the full set back without writing the two-step pattern themselves.
+
+        :param selector: CSS3 selector saved earlier or used now.
+        :param identifier: Same as `css`.
+        :param adaptive: Same as `css`. Defaults to True for this method.
+        :param auto_save: Same as `css`.
+        :param percentage: Same as `css`. Defaults to 40.
+        :param similarity_threshold: Passed to `find_similar` for sibling matching.
+        :param ignore_attributes: Passed to `find_similar`.
+
+        :return: `Selectors` with the anchor element plus all its siblings.
+        """
+        anchor = self.css(
+            selector,
+            identifier=identifier,
+            adaptive=adaptive,
+            auto_save=auto_save,
+            percentage=percentage,
+        )
+        if not anchor:
+            return Selectors()
+
+        first = anchor[0]
+        siblings = first.find_similar(
+            similarity_threshold=similarity_threshold,
+            ignore_attributes=ignore_attributes,
+        )
+        # Combine anchor + siblings, dedupe while preserving order
+        seen: set = set()
+        combined: List = []
+        for el in [first, *siblings]:
+            key = id(el._root) if hasattr(el, "_root") else id(el)
+            if key in seen:
+                continue
+            seen.add(key)
+            combined.append(el)
+        return Selectors(combined)
+
     def xpath(
         self,
         selector: str,
         identifier: str = "",
         adaptive: bool = False,
         auto_save: bool = False,
-        percentage: int = 0,
+        percentage: int = 40,
         **kwargs: Any,
     ) -> "Selectors":
         """Search the current tree with XPath selectors
@@ -1220,7 +1282,7 @@ class Selectors(List[Selector]):
         selector: str,
         identifier: str = "",
         auto_save: bool = False,
-        percentage: int = 0,
+        percentage: int = 40,
         **kwargs: Any,
     ) -> "Selectors":
         """
@@ -1251,7 +1313,7 @@ class Selectors(List[Selector]):
         selector: str,
         identifier: str = "",
         auto_save: bool = False,
-        percentage: int = 0,
+        percentage: int = 40,
     ) -> "Selectors":
         """
         Call the ``.css()`` method for each element in this list and return

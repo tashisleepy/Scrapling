@@ -876,7 +876,12 @@ class ScraplingMCPServer:
 
     def serve(self, http: bool, host: str, port: int):
         """Serve the MCP server."""
+        from scrapling import __version__ as _scrapling_version
+
         server = FastMCP(name="Scrapling", host=host, port=port)
+        # Override the underlying server version so MCP clients see Scrapling's
+        # version instead of the bundled mcp library's version (was the default).
+        server._mcp_server.version = _scrapling_version
         # Session management tools
         server.add_tool(self.open_session, title="open_session", structured_output=True)
         server.add_tool(self.close_session, title="close_session", structured_output=True)

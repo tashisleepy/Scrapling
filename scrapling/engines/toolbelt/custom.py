@@ -85,6 +85,69 @@ class Response(Selector):
         """Return the raw body of the response as bytes."""
         return cast(bytes, cast(Sequence, self._raw_body))
 
+    @property
+    def likely_blocked(self) -> bool:
+        """Heuristic: did the site likely serve us a bot-detection page?
+
+        Returns True when the response looks like a soft-block even though
+        the HTTP status is 200. Catches:
+          - Cloudflare interstitials ("Just a moment...", challenge-platform)
+          - Sites that serve a 404/blocked page with status 200
+          - Empty or near-empty bodies on otherwise expected content URLs
+          - Akamai / Imperva / DataDome challenge markers
+
+        Useful when scraping commercial sites that prefer to silently fail
+        rather than return an honest 4xx.
+        """
+        # Real 4xx/5xx is not silent, leave it for caller to handle
+        if self.status >= 400:
+            return False
+
+        body = self.body
+        body_len = len(body) if body else 0
+
+        # Anything under 1 KB on a 200 response is almost never real content
+        if body_len < 1024:
+            return True
+
+        # Cheap string-level checks against common challenge markers
+        try:
+            text_sample = body[:8192].decode("utf-8", errors="ignore").lower()
+        except Exception:
+            return False
+
+        block_markers = (
+            "just a moment",                     # Cloudflare wait page
+            "checking your browser",             # Cloudflare classic
+            "ddos protection by cloudflare",
+            "cf-mitigated",
+            "/cdn-cgi/challenge-platform/",      # CF turnstile assets in challenge
+            "access denied",                     # Akamai default
+            "reference #18.",                    # Akamai signature
+            "request unsuccessful",              # Imperva
+            "incapsula incident",                # Imperva
+            "datadome",                          # DataDome
+            "captcha",
+            "are you a robot",
+            "verifying you are human",
+        )
+        if any(marker in text_sample for marker in block_markers):
+            return True
+
+        # Title says 404 / error / blocked but status was 200
+        try:
+            title_match = self.css("title::text")
+            title_text = str(title_match[0]).lower() if title_match else ""
+            if title_text and any(
+                bad in title_text
+                for bad in ("404", "not found", "access denied", "blocked", "error")
+            ):
+                return True
+        except Exception:
+            pass
+
+        return False
+
     def follow(
         self,
         url: str,
